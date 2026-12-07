@@ -1,0 +1,227 @@
+# 在 16 GB 的 Radeon 显卡上跑 Qwen4-35B-A3B：Strata 调优实录
+
+用 Strata 的 HIP 后端，把 35B MoE 模型跑在 **RX 9070 XT（16 GB）** 上，调到了
+**引擎 decode 194 tok/s**（端到端 84–102 tok/s）、**262K 上下文**、**开启视觉**、
+**开启 MTP 投机解码**。
+
+下面所有数字都是同一台机器实测，不是推算。凡引用别处数据的地方都会注明。
+
+---
+
+## 目标
+
+| 项目 | 数值 |
+|---|---|
+| Decode（引擎口径，纯 decode） | **194 tok/s**（16 条真实请求均值） |
+| Decode（端到端，500 token 回答） | **84–102 tok/s** |
+| Prefill | 约 810 tok/s |
+| 上下文 | 262,144，elastic KV |
+| 视觉 | 开启（CPU 编码器，约 7 秒/张图） |
+| 草稿接受率（MTP） | 约 84–88% |
+
+## 测试平台
+
+| | |
+|---|---|
+| 显卡 | AMD Radeon RX 9070 XT，15.9 GiB（gfx1201），驱动 32.0.32029.2010 |
+| CPU | Ryzen 7 9800X3D，8C/16T，支持 AVX-512 |
+| 内存 | 2 × 16 GB DDR5-6000（系统可见 31.3 GB） |
+| 系统 | Windows 11 |
+| 引擎 | Strata 0.1.75.1，Windows HIP 预编译包（archs gfx1200/gfx1201） |
+| 模型 | Qwen4-35B-A3B abliterated，Unsloth UD-Q4_K_XL GGUF |
+| 服务层 | Strata 仓库里的 `serve/server.py`（引擎本体只说 stdin/stdout 协议，不带 HTTP） |
+
+---
+
+## 处理流程
+
+引擎要的是 **trunk 视图 GGUF** 加一个 **pack**，不能直接喂 Unsloth 的原始分片。
+
+```
+# 1. trunk40：拆开合并张量，去掉 MTP 块和 PLE 表
+python terminal/tools/qwen4_split_gguf.py ^
+  --gguf <shard1>.gguf --out qwen4-35b-a3b-trunk40.gguf
+
+# 2. pack：dense 张量 + tokenizer
+python terminal/tools/iq_pack.py ^
+  --gguf qwen4-35b-a3b-trunk40.gguf --out packs/qwen4-q4kx --compat-bf16
+
+# 3. MTP 运行时包 —— 用同一个 shard1，不需要额外下载
+python terminal/tools/qwen4_mtp_rt.py ^
+  --gguf <shard1>.gguf --out mtp-rt-iq4nl --experts iq4_nl
+
+# 4. 专家 profile（重点，见下文）
+python terminal/tools/make_profile.py <traces.bin> --no-base ^
+  --n-layer 40 --n-expert 256 --out expert-profile-hot.bin
+```
+
+Shard 2（10.7 GiB 的 PLE / n-gram 表）直接作为 `--ple-gguf` 传入并**留在 SSD 上**——
+它是按 token 逐行查表，不需要常驻内存。
+
+---
+
+## 起作用的六件事
+
+### 1. 用自己的流量训练专家 profile —— 提升 2 倍
+
+默认 profile 是**均匀**的 40×256 排序。但你的流量不均匀：一个 Java 后端问题会反复
+路由到同一批专家。均匀排序恰好把这些专家排在显存缓存之外，于是每轮都回 SSD 重读。
+
+用 `--dump-routing` 在服务状态下抓取 16 条真实请求（Java / Vue / Linux 运维）的路由，
+再重建排序：
+
+| | SSD 专家读取（16 次请求） | 读取量 | 引擎 decode |
+|---|---:|---:|---:|
+| 均匀 profile | 23,967 blobs | 49.7 GB | 95.0 tok/s |
+| **按热度训练** | **3,641 blobs** | **16.6 GB** | **194.0 tok/s** |
+
+注意草稿接受率反而**变差**了（87.5% → 83.8%），所以这个提升**不是**投机解码带来的，
+纯粹是专家缓存终于从正确的档位里取数据。
+
+代价：16 条提示词、约 40 秒服务时间、一次 `make_profile.py` 调用。
+
+### 2. MTP 是可用的，而且就在你的 shard 1 里 —— 提升 39%
+
+引擎文档（`docs/QWEN4_35B.md` 第 5 节）写着 Qwen4 的 MTP 草稿"尚不支持"。那一页
+描述的是 0.1.73 版引擎，在 0.1.75.1 上已经支持了。
+
+而且**不需要下载独立的 MTP sidecar**：abliterated 的 shard 1 里仍然带着 `blk.40` 这个
+MTP 块（切 trunk 时只是没带上它）。`qwen4_mtp_rt.py` 大约 50 秒就能生成
+432 MB + 65 MB 的运行时包。
+
+| generate 模式，512 个新 token | Decode |
+|---|---:|
+| `--spec 2`，无 MTP | 38.8 tok/s |
+| `--spec 2` + MTP | **53.9 tok/s** |
+
+接受率 87.6%，每个验证轮次 1.89 个 token，草稿开销仅 1.4 ms/轮。
+
+### 3. `STRATA_ARENA_PIN_GIB` —— "能用" 和 "随机崩溃" 的分界线
+
+症状：服务有时在启动阶段直接死掉：
+
+```
+strata serve: verify: mapped staging allocation failed [pinned-memory-exhausted]
+Hip error: 'unspecified launch failure'(719)
+```
+
+引擎是按**当前空闲内存**决定内存专家 arena 大小的。机器空闲时它会贪心地要吃满
+19.92 GiB，把 Windows 的页锁定内存额度撑爆。而且是**非确定性**的：
+同一份配置测试 5 次只成功 1 次。
+
+解法就是引擎报错里自己给的提示——限制页锁定上限：
+
+```json
+"env": { "STRATA_ARENA_PIN_GIB": "6" }
+```
+
+加上之后 arena 依然完整加载（19.92 GiB），但只锁定 6 GiB，启动就稳定了。
+**删掉这行，崩溃立刻回来。**
+
+### 4. AMD 上不要调低 `--vram-reserve-mib`
+
+看起来很美：腾出显存装更多专家槽。但在 WDDM / gfx12 上的实际表现：
+
+| `--vram-reserve-mib` | 专家槽 | Decode |
+|---|---:|---:|
+| 默认（2560） | 约 3,468 | 95–194 tok/s |
+| 1280 | 4,123 | **59 / 79 / 58 tok/s** |
+
+槽位更多，速度慢两三倍——驱动开始把显存页回主机内存。保持默认即可。
+（广为流传的那份 8 GB / 80 tok/s 指南里写的是 384，那是 NVIDIA 卡上的值，不能照搬。）
+
+### 5. `--spec 2` 是甜点
+
+| MTP 窗口 | Decode |
+|---|---:|
+| `--spec 2` | 55–85 tok/s |
+| `--spec 3` | 46 / 61 / 45 tok/s |
+
+窗口开大后，验证开销超过它多赚的那点 token，自然文本上明显吃亏。
+
+### 6. 视觉几乎不要钱 —— 前提是 arena 装得下
+
+| | Decode |
+|---|---:|
+| 纯文本 | 96–103 tok/s |
+| 开视觉 | 94–108 tok/s |
+
+CPU 图像编码器只占 0.84 GB 内存、不占显存。早先我测出"开视觉慢 30 tok/s"——
+那不是编码器的锅，是它逼你把内存 arena 调小（页锁定/提交压力）。
+加上 `STRATA_ARENA_PIN_GIB` 之后两种模式都能装下完整 arena，差距就消失了。
+
+---
+
+## 上下文：比想象中便宜
+
+40 层里**只有 10 层是全注意力**（2 个 KV head × 256），所以 int8 下每 token 的 KV
+只有 **10,560 字节**：
+
+| 上下文 | int8 | q4_0 |
+|---|---:|---:|
+| 32K | 0.32 GiB | 0.18 GiB |
+| 128K | 1.29 GiB | 0.70 GiB |
+| 256K | 2.6 GiB | 1.4 GiB |
+| 1M | 10.3 GiB | 6.0 GiB |
+
+开启 `--kv-grow` 后，KV 只按请求实际到达的位置占用显存（262K 配置启动时仅 0.21 GiB），
+并随着增长向专家缓存借空间。
+
+大海捞针实测：5,522 token 和 **25,263 token** 都能正确召回。
+
+---
+
+## 质量：换小量化的代价
+
+如果你想让 arena 完整放进内存/显存而考虑降量化，先看 Strata 自己的实测
+（以 Q8_0 为基准，4,995 个位置，HIP 后端）：
+
+| 量化 | 与 Q8_0 同 top token | 平均 KL | KL p99 | 困惑度 |
+|---|---:|---:|---:|---:|
+| UD-Q6_K_XL | 94.61% | 0.033 | 0.494 | 4.020 |
+| UD-Q5_K_XL | 94.55% | 0.038 | 0.636 | 4.024 |
+| **UD-Q4_K_XL** | **93.09%** | **0.056** | **0.829** | **4.068** |
+| UD-IQ4_XS | 88.91% | 0.101 | 1.596 | 4.120 |
+| IQ3_S | 87.69% | 0.144 | 1.975 | 4.097 |
+
+从 Q4_K_XL 降到 IQ4_XS，要拿 4.2 个百分点的 top-token 一致性和接近翻倍的 KL 去换。
+既然 profile 修复已经带来 2 倍，这笔交易不值。
+
+---
+
+## 试过但无效的路
+
+- `--vram-reserve-mib 1280` —— 见上，慢 2–3 倍。
+- `--spec 3` —— 窗口更宽，反而更慢。
+- 调 `STRATA_RESIDENT_HEADROOM_GIB` —— 引擎反正会按空闲内存重算 arena，这个旋钮不可靠；
+  稳定的是 `STRATA_ARENA_PIN_GIB`。
+- 用 `collect_profile_traces.py` 的 generate 模式 —— **每条提示词**都要重新加载
+  19.92 GiB 模型。改用服务实例上的 `--dump-routing`。
+- 靠降量化提速度（见上表）。
+
+## 硬件天花板
+
+专家 arena 需要 **19.92 GiB**，而显存专家缓存只有 **约 6.7 GiB**。也就是约三分之二的
+专家要从 DDR5（~96 GB/s）读取，而不是显存（640 GB/s）。
+Strata 官方文档也写明：decode 只跑到带宽理论界的 35–40%，而且"每种量化格式都如此"——
+所以剩余空间在内核，不在配置。
+
+真正的下一步是换 24 GB 显存的卡，而不是再调一个参数。
+
+---
+
+## 注意事项
+
+- 单机、单轮测量，跑在普通 Windows 桌面上，不是隔离的服务器环境。
+- 热度 profile 只用了 **16 条模拟请求**训练，覆盖 Java 后端、Vue 前端、Linux 运维。
+  你的真实流量不一样时收益会打折——建议真实用一两周后重训一次。
+- 均匀 profile 的基线是在 `--dump-routing` 开启状态下采的。转储本身不会造成额外的
+  SSD 专家读取（那是引擎自己的计数器），但精确倍数可能有几个百分点偏差。
+- 绝对 tok/s 高度依赖专家缓存命中率，而命中率依赖内容。这台机器上不同提示词
+  端到端大致落在 55–105 tok/s。
+
+## 参考
+
+- [wiseaser/qwen4-35b-on-8gb-vram-80toks](https://github.com/wiseaser/qwen4-35b-on-8gb-vram-80toks) ——
+  一份 CUDA / 8 GB 的记录，提示了 MTP 这个缺失项；但它的显存预留值在 AMD 上不适用。
+- Strata：https://github.com/Niko1221/Strata
