@@ -1,0 +1,41 @@
+{
+  "exe": "<STRATA_HOME>\\strata.exe",
+  "cwd": "<STRATA_HOME>",
+  "model_name": "qwen4-35b-a3b-abliterated-q4kx",
+  "tokenizer": "<STRATA_HOME>\\data\\packs\\qwen4-q4kx\\tokenizer",
+  "args": [
+    "--pack",
+    "<STRATA_HOME>\\data\\packs\\qwen4-q4kx",
+    "--native",
+    "<STRATA_HOME>\\data\\trunk\\qwen4-35b-a3b-trunk40.gguf",
+    "--native-dense-gguf",
+    "<STRATA_HOME>\\data\\trunk\\qwen4-35b-a3b-trunk40.gguf",
+    "--ple-gguf",
+    "<MODEL_DIR>\\Qwen4-35B-A3B-abliterated-UD-Q4_K_XL-00002-of-00002.gguf",
+    "--expert-profile",
+    "<STRATA_HOME>\\data\\expert-profile-hot.bin",
+    "--mtp",
+    "<STRATA_HOME>\\data\\mtp-rt-iq4nl",
+    "--max-context",
+    "262144",
+    "--kv",
+    "int8",
+    "--kv-grow",
+    "--spec",
+    "2",
+    "--prefill",
+    "4096",
+    "--gpu",
+    "0",
+    "--vision"
+  ],
+  "vision": {
+    "exe": "<STRATA_HOME>\\strata-vision.exe",
+    "mmproj": "<MODEL_DIR>\\mmproj-BF16.gguf",
+    "model": "<STRATA_HOME>\\data\\trunk\\qwen4-35b-a3b-trunk40.gguf"
+  },
+  "env": {
+    "STRATA_HIPBLASLT_TUNING": "<STRATA_HOME>\\tuning\\gfx1201-hipblaslt-100500.txt",
+    "STRATA_ARENA_PIN_GIB": "6"
+  }
+}
