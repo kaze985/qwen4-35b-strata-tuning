@@ -1,0 +1,66 @@
+[
+  {
+    "d": "Java - Spring Boot 事务不生效排查",
+    "p": "我的 Spring Boot 项目里 @Transactional 加在 private 方法上不生效，报错如下：\n```\njava.lang.IllegalStateException: No transaction is active\n```\n请问原因是什么？改成什么写法才对？给出正确的代码示例，并说明 self-invocation 的问题。"
+  },
+  {
+    "d": "Java - MyBatis 分页与慢 SQL 优化",
+    "p": "MySQL 表 orders 有 800 万行，下面这条 SQL 执行要 4 秒：\n```sql\nSELECT * FROM orders WHERE user_id = ? AND status = 2 ORDER BY create_time DESC LIMIT 20;\n```\n已有的索引是 idx_user(user_id)。请分析执行计划，给出建索引的方案和改写 SQL 的思路。"
+  },
+  {
+    "d": "Java - JVM 内存与 GC 参数",
+    "p": "一个 8C16G 的服务器跑 Spring Boot 应用，容器里 java 进程 RSS 到 14G 被 OOM killer 杀了。目前参数是 -Xmx8g。请帮我分析可能原因，给出完整的 JVM 参数建议（包含堆内外、元空间、DirectByteBuffer）以及排查命令。"
+  },
+  {
+    "d": "Java - 线程池参数与拒绝策略",
+    "p": "写一个 Java 线程池的配置类，核心 8 线程、最大 16、队列 1000、拒绝策略要求记录日志并降级返回默认值。用 ThreadPoolExecutor 实现，并解释为什么不用 Executors.newFixedThreadPool。"
+  },
+  {
+    "d": "Java - 并发一致性与分布式锁",
+    "p": "订单扣减库存的接口在压测时出现超卖，我用的是 Redis 的 setnx 加锁，代码如下：\n```java\nboolean ok = redis.opsForValue().setIfAbsent(key, \"1\");\nif (!ok) return;\n// 业务逻辑\nredis.delete(key);\n```\n请指出问题（锁过期、误删、不可重入、续期），并给出基于 Redisson 的正确实现。"
+  },
+  {
+    "d": "Java - 接口幂等设计",
+    "p": "支付回调接口需要做幂等，同一个 trade_no 重复推送不能重复加钱。数据库是 MySQL，请给出表结构设计、唯一索引方案和代码实现（Spring + MyBatis），并说明并发下的处理顺序。"
+  },
+  {
+    "d": "Java - 微服务链路排查",
+    "p": "Spring Cloud Alibaba 环境下，A 服务调用 B 服务偶发超时，Feign 报 Read timed out。请给我一套排查顺序：从 Nacos 注册、Ribbon/负载均衡、连接池、Sleuth traceId、到 B 服务自身 GC 和线程栈命令，要具体到命令。"
+  },
+  {
+    "d": "Vue - 响应式与组合式 API",
+    "p": "Vue3 里我用 reactive 定义了一个对象，从接口赋值后视图不更新，代码：\n```js\nconst state = reactive({ list: [] })\nconst res = await api.getList()\nstate = res.data\n```\n请说明为什么丢失响应性，给出 ref / reactive 的正确写法，并解释 toRefs 的用途。"
+  },
+  {
+    "d": "Vue - Vite 构建与代理配置",
+    "p": "写一份 vite.config.ts，要求：开发环境把 /api 代理到 http://10.0.0.8:8080 并支持跨域、生产环境拆 vendor chunk、配置 alias @ 指向 src、开启 gzip 压缩。请给出完整配置并解释每个插件的作用。"
+  },
+  {
+    "d": "Vue - Element Plus 表格与分页",
+    "p": "用 Vue3 + Element Plus 写一个带分页、排序、多选的服务端分页表格组件，要求 loading 状态、请求防抖、切换页码时保留已选行。给出完整 SFC 代码（template + script setup + ts）。"
+  },
+  {
+    "d": "Vue - axios 拦截器与错误处理",
+    "p": "写一个 axios 封装：请求拦截加 token、响应拦截统一处理 code 不为 0 的情况、401 跳登录、超时重试一次、并做全局 loading 计数。要求 TypeScript 类型完整。"
+  },
+  {
+    "d": "Linux - 磁盘满排查",
+    "p": "线上服务器 df -h 显示根分区 100%，但 du -sh /* 加起来只有 30%，差了几十 G。请给出排查思路和具体命令，重点说明被删除但仍被进程占用的文件怎么找、怎么释放。"
+  },
+  {
+    "d": "Linux - systemd 服务与日志",
+    "p": "写一个 systemd unit 文件部署 Java jar 包，要求开机自启、崩溃自动重启、限制内存、日志进 journald、设置工作目录和环境变量。给出完整 unit 内容以及 journalctl 排查常用命令。"
+  },
+  {
+    "d": "Linux - nginx 反向代理与调优",
+    "p": "写一份 nginx 配置：把 /api 反代到 127.0.0.1:8080，支持 websocket 升级、gzip、静态资源缓存 7 天、限制单 IP 并发 20、并做 upstream 健康检查。同时说明 worker_connections 和 backlog 该怎么调。"
+  },
+  {
+    "d": "Linux - 网络与端口排查",
+    "p": "K8s 集群外访问某服务超时。请给出从本机到目标的完整排查命令链：ping、traceroute、telnet/nc 测端口、ss -lntp 看监听、iptables/firewalld 规则、conntrack 满、以及抓包 tcpdump 的具体写法。"
+  },
+  {
+    "d": "Linux - Shell 脚本与定时任务",
+    "p": "写一个 bash 脚本：每天凌晨 2 点通过 crontab 备份 MySQL 到 /data/backup，保留最近 7 天、压缩、失败发邮件告警、并加锁防止重叠执行。要求 set -euo pipefail 和日志记录。"
+  }
+]
