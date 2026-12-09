@@ -263,7 +263,12 @@ memory state). Not reproducible here — which is **not** the same as the claim 
 - they use the head natively via Control; we re-quantize it to IQ4_NL with `qwen4_mtp_rt.py`.
 
 Our acceptance is *lower* with the new head, which fits the earlier finding that it simply predicts
-this particular base less well. Production stays on the original head; the new one is on disk.
+this particular base less well.
+
+**Current default: the new head.** Since the two are performance-equivalent here, we run the new
+weights so that an AMD engine with the 0.1.77 MTP path costs nothing to adopt later. Rollback is one
+line: point `--mtp` back at `mtp-rt-iq4nl` (kept on disk) if you would rather have the extra 1.8
+points of acceptance.
 Quality cost, from Strata's own QUANTS table below: top-token agreement 93.09% -> 88.91%,
 mean KL 0.056 -> 0.101. For code and ops work the difference is not noticeable in practice.
 ## The new MTP draft head (Qwen 2026-12-07): worse here, in both forms
