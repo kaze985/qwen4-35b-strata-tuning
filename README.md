@@ -9,6 +9,10 @@ different source it says so.
 
 ---
 
+> **Correction, measured later.** An earlier revision of this note reported 194 tok/s as *the* figure.
+> That number requires the engine to load a **~10.5 GiB RAM expert arena**. When less RAM is free the
+> engine falls back to a **6.4 GiB** arena and the *same configuration* runs at **68 tok/s**.
+> Both numbers are real; the arena, not the profile, is the dominant variable. See the section below.
 ## Target
 
 | Item | Value |
@@ -192,6 +196,38 @@ With the profile fix already delivering 2x, that trade is not worth it.
 
 ---
 
+## The RAM arena decides everything
+
+The engine sizes the in-RAM expert arena from **free RAM at launch**, not from a config value. On a 32 GB
+box that is the single largest factor in decode speed — bigger than any flag, and bigger than the expert
+profile.
+
+| RAM arena | SSD expert reads (16 requests) | Engine decode |
+|---:|---:|---:|
+| ~10.5 GiB | 3,641 blobs / 16.6 GB | **194 tok/s** |
+| 6.4 GiB | 26,143 blobs / 70.5 GB | **68 tok/s** |
+
+Same model, same profile, same flags. The 2.9x gap is entirely how much of the expert set is resident.
+Practical consequence: **close other applications before starting.** Browsers and chat clients holding a
+few GB are the difference between 68 and 194 tok/s.
+
+This is also why the profile A/B above is valid: both arms of that comparison ran at ~10.5 GiB.
+
+## The new MTP draft head (Qwen, 2026-12-07): no gain here
+
+Strata 0.2.29 ships a new Qwen MTP draft layer and reports +6.8 to +13% on AMD cards. Measured on this
+machine, rebuilding our runtime pack from `unsloth/Qwen4-35B-A3B-GGUF/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf`
+(1.9 GB) with `qwen4_mtp_rt.py --experts iq4_nl`:
+
+| 16 prompts, same arena | Decode | Draft acceptance |
+|---|---:|---:|
+| Old draft head (from our own shard 1) | 68.1 tok/s | 86.1% |
+| New draft head (Qwen 2026-12-07) | 68.0 tok/s | **81.0%** |
+
+No speed change and acceptance *dropped*. The likely reason: the released head targets the official
+(non-abliterated) model, while our base has 78 residual writers rewritten in L8-L33 — the very layers the
+draft head reads hidden states from. A draft head tuned for the abliterated base (the one already inside
+our shard) predicts better. **We kept the old one.**
 ## What did NOT work
 
 - `--vram-reserve-mib 1280` — see above, 2-3x slower.
