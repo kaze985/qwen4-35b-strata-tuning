@@ -213,6 +213,38 @@ few GB are the difference between 68 and 194 tok/s.
 
 This is also why the profile A/B above is valid: both arms of that comparison ran at ~10.5 GiB.
 
+## Switched to UD-IQ4_XS (2026-12-09)
+
+This note started on UD-Q4_K_XL. We moved to **UD-IQ4_XS** — not because a smaller quant is
+faster per token, but because its expert arena actually fits.
+
+| | UD-Q4_K_XL | UD-IQ4_XS |
+|---|---:|---:|
+| trunk40 size | 22.47 GB | 18.55 GB |
+| RAM expert arena | 19.92 GiB | **16.25 GiB** |
+| Deployable with ~19 GB free RAM | no -> file fallback, **68 tok/s** | **yes -> 152 tok/s** |
+| Decode when the full arena fits | 150.8 tok/s | 151.9 tok/s |
+| VRAM expert slots | ~3,468 | ~4,220 |
+
+Read the middle row: when both fit, they are the same speed. The difference is that a 32 GB
+machine often has ~19 GB free but rarely 20+, so IQ4_XS reaches the fast path in normal use
+while Q4_K_XL silently falls back.
+
+### The IQ4_XS gotcha: 2288 fragmented pinned regions
+
+Carrying Q4_K_XL's `STRATA_ARENA_PIN_GIB=6` over to IQ4_XS makes startup **hang** at
+`capturing the 1-token window`, with this in the engine log:
+
+```
+expert arena: locked 10499 MiB in 2288 regions   <- hangs
+expert arena: locked 14597 MiB in 629 regions    <- starts fine
+```
+
+IQ4_NL's grouped quantization splits the arena into thousands of lock ranges. Dropping the pin
+cap to **2 GiB** gives 629 ranges and reliable startup. End-to-end with vision on: 104–114 tok/s.
+
+Quality cost, from Strata's own QUANTS table below: top-token agreement 93.09% -> 88.91%,
+mean KL 0.056 -> 0.101. For code and ops work the difference is not noticeable in practice.
 ## The new MTP draft head (Qwen 2026-12-07): worse here, in both forms
 
 Strata 0.2.29 ships a new Qwen MTP draft layer and reports +6.8 to +13% on AMD cards. Qwen updated the
