@@ -213,21 +213,31 @@ few GB are the difference between 68 and 194 tok/s.
 
 This is also why the profile A/B above is valid: both arms of that comparison ran at ~10.5 GiB.
 
-## The new MTP draft head (Qwen, 2026-12-07): no gain here
+## The new MTP draft head (Qwen 2026-12-07): worse here, in both forms
 
-Strata 0.2.29 ships a new Qwen MTP draft layer and reports +6.8 to +13% on AMD cards. Measured on this
-machine, rebuilding our runtime pack from `unsloth/Qwen4-35B-A3B-GGUF/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf`
-(1.9 GB) with `qwen4_mtp_rt.py --experts iq4_nl`:
+Strata 0.2.29 ships a new Qwen MTP draft layer and reports +6.8 to +13% on AMD cards. Qwen updated the
+official draft head on 2026-12-07. We measured **three** draft heads against the same 16-prompt corpus.
 
-| 16 prompts, same arena | Decode | Draft acceptance |
-|---|---:|---:|
-| Old draft head (from our own shard 1) | 68.1 tok/s | 86.1% |
-| New draft head (Qwen 2026-12-07) | 68.0 tok/s | **81.0%** |
+Draft acceptance is the arena-independent metric (it depends only on how well the head predicts the
+target model), so it is the one to compare:
 
-No speed change and acceptance *dropped*. The likely reason: the released head targets the official
-(non-abliterated) model, while our base has 78 residual writers rewritten in L8-L33 — the very layers the
-draft head reads hidden states from. A draft head tuned for the abliterated base (the one already inside
-our shard) predicts better. **We kept the old one.**
+| Draft head | Draft acceptance | Decode | RAM arena in that run |
+|---|---:|---:|---:|
+| **Original (baked into our shard 1)** | **86.1%** | 68.1 tok/s | 6.41 GiB |
+| New official, standalone `MTP/mtp-...-Q8_0.gguf` (1.9 GB) | 81.0% | 68.0 tok/s | 6.44 GiB |
+| New official, patched into our abliterated shard via `BPDELTA1` | 81.3% | 150.8 tok/s | 10.07 GiB |
+
+The decode column is **not** comparable across those rows: it tracks the RAM arena, not the draft head.
+Read the acceptance column. Both new heads land around 81%, the original at 86% — the original predicts
+our base better.
+
+The third row used the abliterated author's own patch (`SC117/...-UD-GGUF/mtp_patch/`), which rewrites
+`blk.40.*` in shard 1 with the 2026-12-07 weights while keeping the abliterated base. It applies cleanly
+(`--dry-run` confirmed our shard's SHA-256 matches, 30 spans, 594 MB) and it does not help: acceptance
+81.3%, statistically the same as the standalone file.
+
+So the abliteration is probably not what costs the accuracy — the new head is simply tuned differently.
+**We kept the original.**
 ## What did NOT work
 
 - `--vram-reserve-mib 1280` — see above, 2-3x slower.
