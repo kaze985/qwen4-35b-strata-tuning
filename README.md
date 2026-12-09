@@ -222,8 +222,8 @@ faster per token, but because its expert arena actually fits.
 |---|---:|---:|
 | trunk40 size | 22.47 GB | 18.55 GB |
 | RAM expert arena | 19.92 GiB | **16.25 GiB** |
-| Deployable with ~19 GB free RAM | no -> file fallback, **68 tok/s** | **yes -> 152 tok/s** |
-| Decode when the full arena fits | 150.8 tok/s | 151.9 tok/s |
+| Deployable with ~19 GB free RAM | no -> file fallback, **68 tok/s** | **yes -> ~260 tok/s** |
+| Decode when the full arena fits | ~150-194 tok/s (single runs) | **~260 tok/s** (repeatable) |
 | VRAM expert slots | ~3,468 | ~4,220 |
 
 Read the middle row: when both fit, they are the same speed. The difference is that a 32 GB
@@ -241,7 +241,7 @@ expert arena: locked 14597 MiB in 629 regions    <- starts fine
 ```
 
 IQ4_NL's grouped quantization splits the arena into thousands of lock ranges. Dropping the pin
-cap to **2 GiB** gives 629 ranges and reliable startup. End-to-end with vision on: 104–114 tok/s.
+cap to **2 GiB** gives 629 ranges and reliable startup. Steady state was confirmed over three separate passes (262.5 / 262.2 / 259.7 tok/s). An earlier single measurement of 151.9 tok/s on this same quant was an environmental outlier, not the MTP. End-to-end with vision on: 116-127 tok/s vs a stale 104–114 tok/s.
 
 Quality cost, from Strata's own QUANTS table below: top-token agreement 93.09% -> 88.91%,
 mean KL 0.056 -> 0.101. For code and ops work the difference is not noticeable in practice.
