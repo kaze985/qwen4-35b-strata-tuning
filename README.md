@@ -243,6 +243,27 @@ expert arena: locked 14597 MiB in 629 regions    <- starts fine
 IQ4_NL's grouped quantization splits the arena into thousands of lock ranges. Dropping the pin
 cap to **2 GiB** gives 629 ranges and reliable startup. Steady state was confirmed over three separate passes (262.5 / 262.2 / 259.7 tok/s). An earlier single measurement of 151.9 tok/s on this same quant was an environmental outlier, not the MTP. End-to-end with vision on: 116-127 tok/s vs a stale 104–114 tok/s.
 
+### New MTP head on IQ4_XS: no gain (balanced samples)
+
+The 0.2.29 notes claim +6.8 to +13% for the new draft layer on AMD cards. Measured here with
+32 requests per arm (two to three full passes of the same corpus, identical config otherwise):
+
+| Draft head | Per-pass decode | Overall | Draft acceptance |
+|---|---|---:|---:|
+| Original (`mtp-rt-iq4nl`, production) | 260.9 / 265.7 tok/s | **263.3 tok/s** | **83.2%** |
+| New 2026-12-07 (`mtp-rt-iq4xs`) | 262.5 / 262.2 tok/s | 262.3 tok/s | 81.4% |
+
++0.4% is inside the noise of this box (single measurements have ranged 68-260 tok/s depending on
+memory state). Not reproducible here — which is **not** the same as the claim being false:
+
+- those numbers ship with **engine 0.1.77, NVIDIA only**. AMD's newest published HIP engine is
+  0.1.75.1 (the 0.2.29 feed lists HIP packages at 0.1.73), so the exact combination cannot be reproduced here;
+- the AMD rows in their table are GSQ-RCO IQ2_S/IQ3_XXS/IQ3_S, Compact and Ultra - not UD-IQ4_XS
+  on an abliterated base;
+- they use the head natively via Control; we re-quantize it to IQ4_NL with `qwen4_mtp_rt.py`.
+
+Our acceptance is *lower* with the new head, which fits the earlier finding that it simply predicts
+this particular base less well. Production stays on the original head; the new one is on disk.
 Quality cost, from Strata's own QUANTS table below: top-token agreement 93.09% -> 88.91%,
 mean KL 0.056 -> 0.101. For code and ops work the difference is not noticeable in practice.
 ## The new MTP draft head (Qwen 2026-12-07): worse here, in both forms
