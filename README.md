@@ -296,6 +296,22 @@ The third row used the abliterated author's own patch (`SC117/...-UD-GGUF/mtp_pa
 
 So the abliteration is probably not what costs the accuracy — the new head is simply tuned differently.
 **We kept the original.**
+## Prefill: `--prefill 16384` (+21% on long prompts)
+
+Same 14,723-token prompt, only the chunk size changed:
+
+| `--prefill` | Prefill |
+|---|---:|
+| 4096 | 974.4 tok/s |
+| **16384 (current)** | **1179.5 tok/s** |
+
+On a 3.8K prompt the two are identical (1120.7 vs 1125.1) - **a chunk setting does nothing until the
+prompt is longer than the chunk**, so this only matters for long documents.
+
+Steady-state prefill here is ~1120-1180 tok/s and does not decay with length (3.8K -> 1125, 14.7K -> 1179).
+
+Do not chase the 4500-4900 tok/s figures floating around: those come from a 7900 XTX with 24 GB of VRAM.
+Eight more gigabytes of VRAM means bigger prefill batches and buffers; it is not a flag we are missing.
 ## What did NOT work
 
 - `--vram-reserve-mib 1280` — see above, 2-3x slower.
