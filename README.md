@@ -296,6 +296,27 @@ The third row used the abliterated author's own patch (`SC117/...-UD-GGUF/mtp_pa
 
 So the abliteration is probably not what costs the accuracy — the new head is simply tuned differently.
 **We kept the original.**
+## Engine 0.1.79 (2026-12-12): +17% decode in a same-session A/B
+
+Strata v0.2.30 ships engine 0.1.79 for AMD. Note that its `strata-feed.json` still lists HIP packages at
+0.1.73 - the new AMD package exists only as a release asset:
+`strata-q4-lite-0.1.79-windows-x86_64-hip-rx9070.tar.gz` (526 MB).
+
+Swapped it in and ran the same 16-prompt corpus, three passes each, back to back in one session:
+
+| Engine | Decode | Draft acceptance |
+|---|---:|---:|
+| 0.1.75.1 (control) | 132.0 tok/s (134.4 / 129.2 / 132.5) | 81.9% |
+| **0.1.79** | **155.2 tok/s (157.4 / 152.4 / 155.4)** | 82.4% |
+
+Prefill unchanged (1180 -> 1158 tok/s). Our config needed no edits: every flag we use survives; the four
+removed flags (`--loop-cd-*`, `--no-token-graph`) are ones we never set.
+
+> **Method warning.** Absolute numbers on this box swing from 68 to 263 tok/s with machine state. A single
+> measurement is worthless here. I first saw 155 on the new engine against 262 on the old one and nearly
+> called it a regression - the control run then measured 132 on the OLD engine in the same session, which
+> is what turned 155 into a 17% win. Compare arms back to back, never across hours.
+
 ## Prefill: `--prefill 16384` (+21% on long prompts)
 
 Same 14,723-token prompt, only the chunk size changed:
