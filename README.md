@@ -333,6 +333,30 @@ Steady-state prefill here is ~1120-1180 tok/s and does not decay with length (3.
 
 Do not chase the 4500-4900 tok/s figures floating around: those come from a 7900 XTX with 24 GB of VRAM.
 Eight more gigabytes of VRAM means bigger prefill batches and buffers; it is not a flag we are missing.
+## STRATA_ARENA_PIN_GIB 13 (measured on 0.1.79)
+
+Swept this parameter on engine 0.1.79, same session, 16-prompt corpus x 2 passes:
+
+| pin GiB | arena locked | non-resident experts pinned | decode |
+|---:|---:|---:|---:|
+| 2  | 14597 MiB (629 regions)  | 32.9% | 121.6 tok/s |
+| 6  | 10499 MiB (2288 regions) | 98.7% | 119.9 |
+| 8  | 8453 MiB (2027 regions)  | 100%  | 119.8 |
+| 10 | 6402 MiB (1704 regions)  | 100%  | 121.4 |
+| 12 | 4361 MiB (1344 regions)  | 100%  | 125.5 / 126.6 |
+| **13** | 3332 MiB (1119 regions) | 100% | **128.8 / 128.8** |
+| 14 | 2658 MiB (961 regions)   | 100%  | crash |
+| 16 | 2658 MiB (961 regions)   | 100%  | crash |
+
+Higher pin = more of the non-resident experts pinned (2 GiB -> 32.9%, >=6 GiB -> 100%) but a
+smaller arena lock. The gain tops out at 13; 14 and 16 crash mid-request with
+`prefill: the QSA step records' upload failed` and `hipModuleUnload: unspecified launch failure`
+(the server log shows `the engine stopped 3 times in 10 minutes`). **Do not go above 13.**
+
+Note: on 0.1.75.1 the IQ4_XS arena got split into ~2288 fragmented regions at pin=6 and startup
+hung at `capturing the 1-token window`, which forced pin=2 back then. On 0.1.79 pin=6 starts fine,
+which is what made the higher values worth testing.
+
 ## What did NOT work
 
 - `--vram-reserve-mib 1280` — see above, 2-3x slower.
