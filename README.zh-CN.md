@@ -340,6 +340,44 @@ prefill 基本不变（1180 -> 1158 tok/s）。配置无需改动：我们用到
 > `capturing the 1-token window`，当时只能把 pin 压到 2 才起得来。0.1.79 上这个现象没有再出现
 > （pin=6 起得来），所以才重新调高了。
 
+## 引擎 0.1.84（2026-12-18）：prefill ×3.7、decode +4.8% —— 以及包名陷阱
+
+Strata v0.2.34 发的是引擎 0.1.84。Windows RX 9070 (gfx1201) 有两个包：
+
+- `strata-engine-0.1.84-windows-x86_64-hip-rx9070.tar.gz` —— 编的是 Flash-Next 几何（n_embd 2560、n_ff 640）。
+  加载我们的 IQ4_XS 会报 `native experts: expert geometry is not whole blocks` 并退出（640 % 256 != 0）。
+- `strata-q4-lite-0.1.84-windows-x86_64-hip-rx9070.tar.gz` —— 编的是 q4_lite 几何（n_embd 2048、n_ff 512）。要装这个。
+
+之前 0.1.81 的失败也是这个原因：装成了 strata-engine 包。`H`/`FF` 是编译期常量 `strata::core::kCompiledGeometry`。
+
+同会话对照（pin=13，16 条语料 × 2 轮）：
+
+| 引擎 | decode | prefill（14.7K prompt） |
+|---|---:|---:|
+| 0.1.79 | 124.3 tok/s | 1182 tok/s |
+| **0.1.84** | **130.3 / 129.9 tok/s** | **4381 / 4269 tok/s** |
+
+0.1.84 在 gfx1201 Windows 上默认开启了 WMMA prompt attention（0.1.79 默认关）。51,246 token 的 prompt 用 12.0 秒（4269 tok/s）读完。视觉正常（读到 STRATA-4471）。
+
+## `--spec 4`（+16%）与 DFlash2（更慢）
+
+0.1.84 上的 MTP 窗口扫描（同会话，16 条语料 × 2 轮）：
+
+| `--spec` | decode |
+|---:|---:|
+| 2 | ~130 tok/s |
+| 3 | 142.8 |
+| **4** | **151.0**（150.4 / 151.6） |
+| 5 | 148.1 |
+
+`--spec 4` 现在是默认值（0.2.33 的说明也写了 RDNA4 默认 4）。
+
+DFlash2：草稿是 `RadixArk/Qwen4-35B-A3B-Dflash2` 的 `model.safetensors`（790 MB），用 terminal/tools/dflash2_pack.py（v0.2.34）打成 539.4 MB 的 .pack；配置里写 `"drafting": "dflash2"` + `"draft_model": "<pack>"`（server 会加 `--draft dflash2 --draft-model ... --draft-fallback none --spec 6 --draft-conf 0.35`）。实测 **145.0 / 147.4 tok/s**（接受率 58–60%），对比 MTP `--spec 4` 的 151.0 —— **DFlash2 慢 3–4%**，所以保留 MTP。
+
+注意：0.2.33 之前的 terminal 代码会拒绝 Qwen4 的 DFlash2（"DFlash2 is for Qwen3.8-Flash-Next only" / "isn't available on this graphics card"）。v0.2.34 通过 `draft_model` 配置键放行。
+
+0.1.84 上试过的环境开关：`STRATA_ROUTE_TAIL_SKIP=7` → 132.4（+1.6%，噪声内，未采用）；`STRATA_PCIE_FAST_LINK=1` → 122.0（更慢）；`STRATA_HIP_MMVQ_IL=1` → 130.1（持平）。
+
 ## 试过但无效的路
 
 - `--vram-reserve-mib 1280` —— 见上，慢 2–3 倍。
