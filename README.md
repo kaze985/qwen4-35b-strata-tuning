@@ -357,6 +357,54 @@ Note: on 0.1.75.1 the IQ4_XS arena got split into ~2288 fragmented regions at pi
 hung at `capturing the 1-token window`, which forced pin=2 back then. On 0.1.79 pin=6 starts fine,
 which is what made the higher values worth testing.
 
+## Engine 0.1.84 (2026-12-18): prefill x3.7, decode +4.8% - and the package-name trap
+
+Strata v0.2.34 ships engine 0.1.84. Two Windows RX 9070 (gfx1201) packages exist:
+
+- `strata-engine-0.1.84-windows-x86_64-hip-rx9070.tar.gz` - compiled for Flash-Next geometry
+  (n_embd 2560, n_ff 640). Loading our IQ4_XS exits with `native experts: expert geometry is not
+  whole blocks` (640 % 256 != 0).
+- `strata-q4-lite-0.1.84-windows-x86_64-hip-rx9070.tar.gz` - compiled for q4_lite geometry
+  (n_embd 2048, n_ff 512). This is the one to install.
+
+That was also the real cause of the 0.1.81 failure: the strata-engine package had been installed
+instead of strata-q4-lite. `H`/`FF` are compile-time constants (`strata::core::kCompiledGeometry`).
+
+Same-session A/B, pin 13, 16 prompts x 2 passes:
+
+| Engine | Decode | Prefill (14.7K prompt) |
+|---|---:|---:|
+| 0.1.79 | 124.3 tok/s | 1182 tok/s |
+| **0.1.84** | **130.3 / 129.9 tok/s** | **4381 / 4269 tok/s** |
+
+WMMA prompt attention is ON by default for gfx1201 on Windows in 0.1.84 (off in 0.1.79). A
+51,246-token prompt prefilled in 12.0 s (4269 tok/s). Vision still works (reads STRATA-4471).
+
+## --spec 4 (+16%) and DFlash2 (slower)
+
+MTP verify-window sweep on 0.1.84 (same session, 16 prompts x 2 passes):
+
+| --spec | decode |
+|---:|---:|
+| 2 | ~130 tok/s |
+| 3 | 142.8 |
+| **4** | **151.0** (150.4 / 151.6) |
+| 5 | 148.1 |
+
+--spec 4 is now the default (also what 0.2.33 says RDNA4 defaults to).
+
+DFlash2: drafter is `RadixArk/Qwen4-35B-A3B-Dflash2` (model.safetensors, 790 MB), packed with
+terminal/tools/dflash2_pack.py (v0.2.34) into a 539.4 MB .pack; the config names it as
+`"drafting": "dflash2"` + `"draft_model": "<pack>"` (the server adds `--draft dflash2 --draft-model ...
+--draft-fallback none --spec 6 --draft-conf 0.35`). Measured **145.0 / 147.4 tok/s** (acceptance 58-60%)
+vs 151.0 for MTP --spec 4 - DFlash2 is 3-4% slower here, so MTP stays.
+
+Note: the pre-0.2.33 Terminal code refuses DFlash2 for Qwen4 ("DFlash2 is for Qwen3.8-Flash-Next only"
+/ "isn't available on this graphics card"). v0.2.34 accepts it via the `draft_model` config key.
+
+Env switches tried on 0.1.84: `STRATA_ROUTE_TAIL_SKIP=7` -> 132.4 (+1.6%, within noise, not adopted);
+`STRATA_PCIE_FAST_LINK=1` -> 122.0 (slower); `STRATA_HIP_MMVQ_IL=1` -> 130.1 (no change).
+
 ## What did NOT work
 
 - `--vram-reserve-mib 1280` — see above, 2-3x slower.
